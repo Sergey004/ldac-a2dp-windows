@@ -15,7 +15,6 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <wdf.h>
-#include <acx.h>
 #include <ntstrsafe.h>
 #include <bthdef.h>
 #include <ntintsafe.h>
@@ -93,7 +92,6 @@ typedef struct _DEVICE_CONTEXT {
     L2CAP_CHANNEL Media;
 
     /* audio endpoint (audio.c): render circuit and the PCM handed to the service */
-    ACXCIRCUIT Render;
     WDFSPINLOCK PcmLock;       /* protects the Pcm* fields */
     PUCHAR PcmRing;
     ULONG PcmRingSize;
@@ -105,8 +103,6 @@ typedef struct _DEVICE_CONTEXT {
     LONG PcmOpenStreams;       /* streams between prepare and release hardware */
     UINT64 PcmDroppedBytes;
     WDFQUEUE PcmReadQueue;     /* manual: READ_PCM waiting for audio */
-    ACXVOLUME VolumeElement;
-    ACXMUTE MuteElement;
     LONG VolumeLevel;          /* 1/65536 dB, LDACA2DP_VOLUME_MIN..0 */
     ULONG Muted;
     volatile LONG RemoteVolume; /* from the headphones (AVRCP 0..127), -1 none: applied by VolumeWorkItem */
@@ -186,6 +182,9 @@ VOID AvrcpOnSignalReceived(_In_ PDEVICE_CONTEXT Ctx, _In_reads_bytes_(Length) co
 VOID AvrcpOnChannelOpened(_In_ PL2CAP_CHANNEL Channel, _In_ NTSTATUS Status);
 VOID AvrcpOnChannelClosed(_In_ PL2CAP_CHANNEL Channel);
 VOID AvrcpOnTimer(_In_ PDEVICE_CONTEXT Ctx);
+
+/* child.c */
+NTSTATUS ChildCreate(_In_ PDEVICE_CONTEXT Ctx);
 
 /* audio.c */
 #define LDACA2DP_PCM_RING_SIZE (256 * 1024) /* ~330 ms at 96 kHz / 32-bit stereo */

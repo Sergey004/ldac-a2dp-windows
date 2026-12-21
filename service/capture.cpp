@@ -3,10 +3,12 @@
 #include <windows.h>
 #include <mmdeviceapi.h>  // before functiondiscoverykeys: it brings DEFINE_PROPERTYKEY
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <wrl/client.h>
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 extern "C" {
@@ -119,6 +121,8 @@ public:
             return err = "loopback Initialize failed", false;
         if (FAILED(client_->GetService(IID_PPV_ARGS(&capture_))) || FAILED(client_->Start()))
             return err = "loopback start failed", false;
+        // optional: without it the stream stays at full level
+        dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void **)volume_.GetAddressOf());
         return true;
     }
 
@@ -145,6 +149,7 @@ public:
                 return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        size_t first = out.size();
         for (;;) {
             BYTE *data;
             UINT32 frames = 0;
@@ -159,6 +164,13 @@ public:
             UINT32 next = 0;
             if (FAILED(capture_->GetNextPacketSize(&next)) || !next)
                 break;
+        }
+        float db = 0.0f;
+        BOOL mute = FALSE;
+        if (volume_ && SUCCEEDED(volume_->GetMasterVolumeLevel(&db)) && SUCCEEDED(volume_->GetMute(&mute))) {
+            float gain = mute ? 0.0f : std::pow(10.0f, db / 20.0f);
+            for (size_t i = first; i < out.size(); i++)
+                out[i] *= gain;
         }
         return true;
     }
@@ -177,6 +189,7 @@ private:
     std::string match_, name_;
     ComPtr<IAudioClient> client_;
     ComPtr<IAudioCaptureClient> capture_;
+    ComPtr<IAudioEndpointVolume> volume_;
     WAVEFORMATEX *fmt_ = nullptr;
     bool isFloat_ = false;
     int channels_ = 2;

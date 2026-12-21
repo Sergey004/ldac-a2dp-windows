@@ -27,11 +27,8 @@
     <ConfigurationType>Driver</ConfigurationType>
     <DriverType>KMDF</DriverType>
     <DriverTargetPlatform>Universal</DriverTargetPlatform>
-    <!-- ACX 1.1 (Windows 11 22H2+) needs KMDF 1.31 -->
     <KMDF_VERSION_MAJOR>1</KMDF_VERSION_MAJOR>
     <KMDF_VERSION_MINOR>31</KMDF_VERSION_MINOR>
-    <ACX_VERSION_MAJOR>1</ACX_VERSION_MAJOR>
-    <ACX_VERSION_MINOR>1</ACX_VERSION_MINOR>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
     <UseDebugLibraries>true</UseDebugLibraries>
@@ -52,13 +49,12 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>..\..\avdtp\include;$(DDK_INC_PATH)\acx\km\$(ACX_VERSION_MAJOR).$(ACX_VERSION_MINOR);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>ACX_VERSION_MAJOR=$(ACX_VERSION_MAJOR);ACX_VERSION_MINOR=$(ACX_VERSION_MINOR);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\..\avdtp\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>acx\km\$(ACX_VERSION_MAJOR).$(ACX_VERSION_MINOR)\acxstub.lib;ksguid.lib;vhfkm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>ksguid.lib;vhfkm.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Inf>
       <!-- grows with every build, so pnputil replaces an installed test build of the same day -->
@@ -78,6 +74,7 @@
     <ClCompile Include="avdtp_glue.c" />
     <ClCompile Include="ioctl.c" />
     <ClCompile Include="audio.c" />
+    <ClCompile Include="child.c" />
     <ClCompile Include="avrcp_glue.c" />
     <!-- shared AVDTP / A2DP core, the same sources the user-mode tests exercise -->
     <ClCompile Include="..\..\avdtp\src\avdtp_msg.c" />

@@ -10,7 +10,6 @@
 NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG config;
-    ACX_DRIVER_CONFIG acxConfig;
     WDFDRIVER driver;
     NTSTATUS status;
 
@@ -20,8 +19,7 @@ NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING Regi
     if (!NT_SUCCESS(status))
         return status;
     PeerInitialize();
-    ACX_DRIVER_CONFIG_INIT(&acxConfig);
-    return AcxDriverInitialize(driver, &acxConfig);
+    return STATUS_SUCCESS;
 }
 
 /* Which of the headphones' devnodes this is, from its hardware IDs. */
@@ -50,8 +48,6 @@ NTSTATUS LdacA2dpEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT Dev
     WDF_OBJECT_ATTRIBUTES attributes;
     WDF_IO_QUEUE_CONFIG queueConfig;
     WDF_TIMER_CONFIG timerConfig;
-    ACX_DEVICEINIT_CONFIG acxInitConfig;
-    ACX_DEVICE_CONFIG acxConfig;
     WDF_DEVICE_PNP_CAPABILITIES pnpCaps;
     WDFDEVICE device;
     PDEVICE_CONTEXT ctx;
@@ -80,24 +76,10 @@ NTSTATUS LdacA2dpEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT Dev
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, REQUEST_CONTEXT);
     WdfDeviceInitSetRequestAttributes(DeviceInit, &attributes);
 
-    /* The A2DP device is also the headphones' audio endpoint (audio.c). */
-    if (role == RoleA2dp) {
-        ACX_DEVICEINIT_CONFIG_INIT(&acxInitConfig);
-        status = AcxDeviceInitInitialize(DeviceInit, &acxInitConfig);
-        if (!NT_SUCCESS(status))
-            return status;
-    }
-
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, DEVICE_CONTEXT);
     status = WdfDeviceCreate(&DeviceInit, &attributes, &device);
     if (!NT_SUCCESS(status))
         return status;
-    if (role == RoleA2dp) {
-        ACX_DEVICE_CONFIG_INIT(&acxConfig);
-        status = AcxDeviceInitialize(device, &acxConfig);
-        if (!NT_SUCCESS(status))
-            return status;
-    }
     WDF_DEVICE_PNP_CAPABILITIES_INIT(&pnpCaps);
     pnpCaps.SurpriseRemovalOK = WdfTrue;
     WdfDeviceSetPnpCapabilities(device, &pnpCaps);
@@ -164,17 +146,14 @@ NTSTATUS LdacA2dpEvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw
     if (!NT_SUCCESS(status) || ctx->Role != RoleA2dp)
         return status;
     AudioNameFromBluetooth(ctx); /* before the endpoint gets built */
-    return AcxDeviceAddCircuit(Device, ctx->Render);
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS LdacA2dpEvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Translated)
 {
-    PDEVICE_CONTEXT ctx = GetDeviceContext(Device);
-
+    UNREFERENCED_PARAMETER(Device);
     UNREFERENCED_PARAMETER(Translated);
     PAGED_CODE();
-    if (ctx->Render)
-        (VOID)AcxDeviceRemoveCircuit(Device, ctx->Render);
     return STATUS_SUCCESS;
 }
 
@@ -212,6 +191,9 @@ NTSTATUS LdacA2dpEvtSelfManagedIoInit(_In_ WDFDEVICE Device)
         WdfSpinLockRelease(ctx->Lock);
     }
     PeerAttach(ctx);
+    status = ChildCreate(ctx);
+    if (!NT_SUCCESS(status))
+        ctx->LastError = status; /* transport still works without audio */
     return STATUS_SUCCESS;
 }
 
