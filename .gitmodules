@@ -1,0 +1,3 @@
+[submodule "driver/ra"]
+	path = driver/ra
+	url = https://github.com/RafiMota/open-a2dp
