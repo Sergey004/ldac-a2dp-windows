@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Removes LDAC A2DP: the LdacSvc service, the LdacA2dp driver packages, the
   files, the Start menu shortcut, the Installed apps entry and the package's
@@ -27,7 +27,7 @@ Get-Process LdacConfig -ErrorAction SilentlyContinue | Stop-Process -Force
 Step 'Removing the driver packages (the headphones go back to the Windows drivers)'
 $list = pnputil /enum-drivers | Out-String
 foreach ($block in ($list -split "(\r?\n){2,}")) {
-    if ($block -match '(?i)ldaca2dp\.inf' -and $block -match '(oem\d+\.inf)') {
+    if ($block -match '(?i)(ldaca2dp|ldacaudio)\.inf' -and $block -match '(oem\d+\.inf)') {
         $inf = $Matches[1]
         Write-Host "  $inf"
         pnputil /delete-driver $inf /uninstall /force | Out-Null

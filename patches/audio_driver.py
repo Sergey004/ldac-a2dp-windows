@@ -9,13 +9,13 @@ if not RA.exists():
 A = RA / "driver/oa2dpaudio"
 
 (A / "bridge.cpp").write_text(r'''/* Replaces ring.c and control.cpp: PCM goes to LdacA2dp through the query interface. */
-#include "oa2dpaudio.h"
 #include "driver.h"
 #include <initguid.h>
 #include <devpkey.h>
 #include "audio_if.h"
 
 #define BRIDGE(r) ((LDACA2DP_AUDIO_IF *)(r)->UserVa)
+#define TRACE(...) DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "LdacAudio: " __VA_ARGS__)
 
 static NTSTATUS QueryParent(PDEVICE_OBJECT Pdo, LDACA2DP_AUDIO_IF *Out)
 {
@@ -32,11 +32,13 @@ static NTSTATUS QueryParent(PDEVICE_OBJECT Pdo, LDACA2DP_AUDIO_IF *Out)
     sp->Parameters.QueryInterface.Size = sizeof(*Out);
     sp->Parameters.QueryInterface.Version = 1;
     sp->Parameters.QueryInterface.Interface = (PINTERFACE)Out;
+    TRACE("QueryParent: calling\n");
     NTSTATUS status = IoCallDriver(Pdo, irp);
     if (status == STATUS_PENDING) {
         KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
         status = io.Status;
     }
+    TRACE("QueryParent: 0x%08X\n", status);
     return status;
 }
 
@@ -46,6 +48,7 @@ extern "C" NTSTATUS Oa2dpRingCreate(OA2DP_AUDIO_RING *r, ULONG rate, USHORT chan
     UNREFERENCED_PARAMETER(channels);
     UNREFERENCED_PARAMETER(format);
     OA2DP_AUDIO_DEVICE *dev = CONTAINING_RECORD(r, OA2DP_AUDIO_DEVICE, Ring);
+    TRACE("RingCreate\n");
     PVOID itf = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(LDACA2DP_AUDIO_IF), OA2DP_AUDIO_TAG);
     if (!itf)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -55,6 +58,7 @@ extern "C" NTSTATUS Oa2dpRingCreate(OA2DP_AUDIO_RING *r, ULONG rate, USHORT chan
         return status;
     }
     r->UserVa = itf;
+    TRACE("RingCreate ok\n");
     return STATUS_SUCCESS;
 }
 
@@ -76,6 +80,7 @@ extern "C" BOOLEAN Oa2dpRingSetFormat(OA2DP_AUDIO_RING *r, ULONG rate, USHORT ch
 
 extern "C" VOID Oa2dpRingSetRunning(OA2DP_AUDIO_RING *r, BOOLEAN running)
 {
+    TRACE("SetRunning %d\n", running);
     if (BRIDGE(r))
         BRIDGE(r)->SetRunning(BRIDGE(r)->Header.Context, running);
 }
@@ -83,6 +88,7 @@ extern "C" VOID Oa2dpRingSetRunning(OA2DP_AUDIO_RING *r, BOOLEAN running)
 extern "C" VOID Oa2dpReportStream(OA2DP_AUDIO_DEVICE *dev, const OA2DP_FORMAT *f, BOOLEAN running)
 {
     LDACA2DP_AUDIO_IF *i = BRIDGE(&dev->Ring);
+    TRACE("ReportStream %lu/%u/%u running=%d\n", f->SampleRate, f->Channels, f->BitsPerSample, running);
     if (i && !running) /* stream opened or stopped: (re)announce the format */
         i->SetFormat(i->Header.Context, f->SampleRate, f->Channels, f->BitsPerSample);
 }
@@ -103,13 +109,13 @@ extern "C" VOID Oa2dpRingPump(OA2DP_AUDIO_RING *r, const UCHAR *cyclic, ULONG cy
 /* Integer formats only: the parent has no float flag. Volume is the audio engine's. */
 extern "C" VOID Oa2dpControlInit(OA2DP_AUDIO_DEVICE *dev)
 {
+    TRACE("ControlInit\n");
     KeInitializeSpinLock(&dev->Lock);
     KeInitializeEvent(&dev->ControlLock, SynchronizationEvent, TRUE);
-    dev->Formats.Count = 3;
+    /* experiment: one format only (widen to 48/24 and 96/24 once streams run) */
+    dev->Formats.Count = 1;
     dev->Formats.Preferred = 0;
     dev->Formats.Formats[0] = { 48000, 2, 16 };
-    dev->Formats.Formats[1] = { 48000, 2, 24 };
-    dev->Formats.Formats[2] = { 96000, 2, 24 };
 }
 
 /* Show the headphones' name (bus description) instead of the INF one. */
@@ -117,11 +123,13 @@ extern "C" VOID Oa2dpLoadSettings(OA2DP_AUDIO_DEVICE *dev)
 {
     WCHAR name[128] = {};
     ULONG got = 0;
+    TRACE("LoadSettings begin\n");
     DEVPROPTYPE type;
     if (NT_SUCCESS(IoGetDevicePropertyData(dev->Pdo, &DEVPKEY_Device_BusReportedDeviceDesc, LOCALE_NEUTRAL, 0,
                                            sizeof(name) - sizeof(WCHAR), name, &got, &type)) && name[0])
         (VOID)IoSetDevicePropertyData(dev->Pdo, &DEVPKEY_Device_FriendlyName, LOCALE_NEUTRAL,
                                       PLUGPLAY_PROPERTY_PERSISTENT, DEVPROP_TYPE_STRING, got, name);
+    TRACE("LoadSettings end\n");
 }
 
 extern "C" VOID Oa2dpGetFormats(OA2DP_AUDIO_DEVICE *dev, OA2DP_FORMAT_LIST *out) { *out = dev->Formats; }
@@ -146,7 +154,7 @@ extern "C" VOID Oa2dpUnlock(PKEVENT lock)
     KeSetEvent(lock, IO_NO_INCREMENT, FALSE);
     KeLeaveCriticalRegion();
 }
-extern "C" NTSTATUS Oa2dpControlStart(OA2DP_AUDIO_DEVICE *) { return STATUS_SUCCESS; }
+extern "C" NTSTATUS Oa2dpControlStart(OA2DP_AUDIO_DEVICE *) { TRACE("ControlStart\n"); return STATUS_SUCCESS; }
 extern "C" VOID Oa2dpControlStop(OA2DP_AUDIO_DEVICE *) {}
 extern "C" VOID Oa2dpControlRemove(OA2DP_AUDIO_DEVICE *dev) { Oa2dpRingDestroy(&dev->Ring); }
 extern "C" BOOLEAN Oa2dpControlIsCreate(PIRP) { return FALSE; }
@@ -170,7 +178,7 @@ srcs = "".join(f'    <ClCompile Include="{n}.cpp" />\n' for n in
                ("adapter", "minwavert", "minwavertstream", "mintopo", "newdelete", "bridge"))
 tail = rf'''<ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>..\..\..\..\LdacA2dp;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\..\..\LdacA2dp;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWarningAsError>false</TreatWarningAsError>
     </ClCompile>
     <Link>
@@ -183,6 +191,9 @@ tail = rf'''<ItemDefinitionGroup>
   <ItemGroup>
     <Inf Include="LdacAudio.inx" />
   </ItemGroup>
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
 '''
@@ -192,4 +203,63 @@ s = pathlib.Path("tools/stand/sign-driver.ps1").read_text(encoding="utf-8-sig")
 s = s.replace(r"build\LdacA2dp\$Configuration\LdacA2dp", r"build\LdacAudio\$Configuration\LdacAudio")
 s = s.replace("LdacA2dp.sys", "LdacAudio.sys").replace("ldaca2dp.cat", "ldacaudio.cat")
 pathlib.Path("tools/stand/sign-audio.ps1").write_text(s, encoding="utf-8-sig")
+
+# WDK 28000's stdunk.h already defines sized/array delete: drop the SYSVAD duplicates.
+nd = A / "newdelete.cpp"
+t = nd.read_bytes().decode("utf-8")
+cut = t.find("void __cdecl operator delete(_Pre_maybenull_")
+if cut > 0:
+    nd.write_bytes(t[:cut].rstrip().encode("utf-8") + b"\r\n")
+
+# Trace the stream lifecycle: where does the audio engine's stream creation give up?
+import re
+ms = A / "minwavertstream.cpp"
+t = ms.read_bytes().decode("utf-8").replace("\r\n", "\n")
+if "#define RET(" not in t:
+    incs = list(re.finditer(r'^#include .*$', t, flags=re.M))
+    if not incs:
+        sys.exit("minwavertstream.cpp: no #include found")
+    macro = ('\n#define RET(s) do { NTSTATUS rs_ = (s); DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, '
+             '"LdacAudio: %s:%d -> 0x%08X\\n", __FUNCTION__, __LINE__, rs_); return rs_; } while (0)\n')
+    last = incs[-1].end()
+    t = t[:last] + macro + t[last:]
+if "enter %s" not in t:
+    for fn in ("Init", "AllocateBufferWithNotification", "AllocateAudioBuffer", "SetState", "SetWritePacket"):
+        a = t.find("CMiniportWaveRTStream::" + fn + "\n")
+        b = t.find("\n}\n", a)
+        if a < 0 or b < 0:
+            sys.exit("minwavertstream.cpp: " + fn + " not found")
+        body = re.sub(r"return (STATUS_\w+|ntStatus);", r"RET(\1);", t[a:b])
+        body = body.replace("\n{\n", '\n{\n    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "LdacAudio: enter %s\\n", __FUNCTION__);\n', 1)
+        t = t[:a] + body + t[b:]
+ms.write_bytes(t.replace("\n", "\r\n").encode("utf-8"))
+
+
+# Trace the entry of every miniport / stream method: find the call the audio engine chokes on.
+for fname, cls in (("minwavertstream.cpp", "CMiniportWaveRTStream"), ("minwavert.cpp", "CMiniportWaveRT")):
+    f = A / fname
+    t = f.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    out, pos = [], 0
+    for m in re.finditer(r"^" + cls + r"::([~\w]+)\s*\n\(", t, flags=re.M):
+        if m.start() < pos:
+            continue
+        brace = t.find("\n{\n", m.end())
+        if brace < 0:
+            continue
+        nxt = t.find("\n}\n", brace)
+        body = t[brace:nxt] if nxt > 0 else ""
+        out.append(t[pos:brace + 3])
+        if "LdacAudio: enter" not in body and "LdacAudio: call" not in body:
+            out.append('    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "LdacAudio: call %s\\n", __FUNCTION__);\n')
+        pos = brace + 3
+    out.append(t[pos:])
+    t = "".join(out)
+    if fname == "minwavert.cpp" and "#define LDAC_DBG" not in t:
+        pass
+    f.write_bytes(t.replace("\n", "\r\n").encode("utf-8"))
+
+# Experiment: no hardware latency reported (the engine drops streams with a 200 ms CodecDelay).
+t = ms.read_bytes().decode("utf-8").replace("\r\n", "\n")
+t = t.replace("Latency_->CodecDelay = Oa2dpLatencyUs(m_Device) * 10;", "Latency_->CodecDelay = 0;")
+ms.write_bytes(t.replace("\n", "\r\n").encode("utf-8"))
 print("OK")

@@ -397,8 +397,11 @@ public:
             return true;  // nothing rendered yet: silence for the caller
         DWORD n = 0;
         pending_ = false;
-        if (!GetOverlappedResult(handle_, &ov_, &n, FALSE))
+        if (!GetOverlappedResult(handle_, &ov_, &n, FALSE)) {
+            printf("endpoint read failed: win32 error %lu\n", GetLastError());
+            fflush(stdout);
             return false;  // device gone
+        }
         bool ok = Convert(n, out);
         return ok && (pending_ || Issue());
     }
@@ -420,8 +423,11 @@ private:
         ResetEvent(ov_.hEvent);
         if (!DeviceIoControl(handle_, IOCTL_LDACA2DP_READ_PCM, nullptr, 0, buffer_.data(), (DWORD)buffer_.size(),
                              nullptr, &ov_) &&
-            GetLastError() != ERROR_IO_PENDING)
+            GetLastError() != ERROR_IO_PENDING) {
+            printf("endpoint READ_PCM refused: win32 error %lu\n", GetLastError());
+            fflush(stdout);
             return false;
+        }
         pending_ = true;
         return true;
     }

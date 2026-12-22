@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Installs LDAC A2DP: the LdacA2dp driver, the LdacSvc encoder service and the
   LdacConfig settings utility.
@@ -33,7 +33,7 @@ $version = (Get-Content (Join-Path $src 'version.txt') -Raw).Trim()
 # ---- 1. requirements -----------------------------------------------------------
 Step "LDAC A2DP $version"
 $build = [Environment]::OSVersion.Version.Build
-if ($build -lt 22621) { throw "Windows 11 22H2 or later is required (ACX 1.1); this is build $build." }
+if ($build -lt 19041) { throw "Windows 10 2004 (build 19041) or later is required; this is build $build." }
 
 $cert = Join-Path $src 'driver\LdacA2dpTest.cer'
 $signer = (Get-AuthenticodeSignature (Join-Path $src 'driver\ldaca2dp.cat')).SignerCertificate
@@ -75,6 +75,11 @@ $out = pnputil /add-driver (Join-Path $src 'driver\LdacA2dp.inf') /install | Out
 Write-Host $out.Trim()
 if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010 -and $LASTEXITCODE -ne 259) { throw "pnputil failed ($LASTEXITCODE)" }
 # 259: added, but no device took it (headphones not paired yet, or already on this version)
+$audioInf = Join-Path $src 'driver\audio\LdacAudio.inf'
+if (Test-Path $audioInf) {
+    Step 'Installing the audio endpoint driver'
+    Write-Host ((pnputil /add-driver $audioInf /install | Out-String).Trim())
+}
 Start-Sleep -Seconds 5
 
 $a2dp = @(Get-PnpDevice -PresentOnly | Where-Object {

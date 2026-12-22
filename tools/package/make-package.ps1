@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Builds the LDAC A2DP installation package: build\package\LdacA2dp-<version>\
   and the same as a .zip.
@@ -34,6 +34,13 @@ if (-not $NoSign) {
     if ($LASTEXITCODE -ne 0) { throw 'sign-driver.ps1 failed' }
 }
 
+Step 'Audio endpoint driver (Release)'
+Run cmd.exe @('/c', "`"$root\tools\vsenv.cmd`" && msbuild `"$root\driver\ra\driver\oa2dpaudio\LdacAudio.vcxproj`" -nologo -v:minimal -p:Configuration=Release -p:Platform=x64")
+if (-not $NoSign) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$root\tools\stand\sign-audio.ps1" -Configuration Release
+    if ($LASTEXITCODE -ne 0) { throw 'sign-audio.ps1 failed' }
+}
+
 Step 'Settings utility (self-contained single exe)'
 $pub = Join-Path $root 'build\LdacConfig-publish'
 Run dotnet @('publish', "$root\ui\LdacConfig", '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
@@ -47,6 +54,11 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path "$out\driver" | Out-Null
 foreach ($f in 'LdacA2dp.inf', 'LdacA2dp.sys', 'ldaca2dp.cat', 'LdacA2dpTest.cer') {
     if (Test-Path "$drv\$f") { Copy-Item "$drv\$f" "$out\driver" }
+}
+$aud = Join-Path $root 'build\LdacAudio\Release\LdacAudio'
+New-Item -ItemType Directory -Force -Path "$out\driver\audio" | Out-Null
+foreach ($f in 'LdacAudio.inf', 'LdacAudio.sys', 'ldacaudio.cat') {
+    if (Test-Path "$aud\$f") { Copy-Item "$aud\$f" "$out\driver\audio" } else { throw "LdacAudio: $f is missing" }
 }
 Copy-Item "$root\build\ldacsvc.exe" $out
 Copy-Item "$pub\LdacConfig.exe" $out
