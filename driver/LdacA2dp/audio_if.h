@@ -9,8 +9,12 @@ typedef struct _LDACA2DP_AUDIO_IF {
     VOID (*SetFormat)(PVOID Ctx, ULONG Rate, USHORT Channels, USHORT Bits);
     VOID (*SetRunning)(PVOID Ctx, BOOLEAN Running);
     VOID (*Write)(PVOID Ctx, const UCHAR *Data, ULONG Length); /* <= DISPATCH_LEVEL */
+    VOID (*SetVolume)(PVOID Ctx, LONG Level, ULONG Muted);     /* Windows -> headphones, PASSIVE */
+    VOID (*GetVolume)(PVOID Ctx, LONG *Level, ULONG *Muted);
 } LDACA2DP_AUDIO_IF;
 
 VOID IfSetFormat(PVOID Context, ULONG Rate, USHORT Channels, USHORT Bits);
 VOID IfSetRunning(PVOID Context, BOOLEAN Running);
 VOID IfWrite(PVOID Context, const UCHAR *Data, ULONG Length);
+VOID IfSetVolume(PVOID Context, LONG Level, ULONG Muted);
+VOID IfGetVolume(PVOID Context, LONG *Level, ULONG *Muted);

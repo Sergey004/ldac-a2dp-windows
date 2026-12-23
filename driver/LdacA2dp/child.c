@@ -65,6 +65,8 @@ NTSTATUS ChildCreate(_In_ PDEVICE_CONTEXT Ctx)
     itf.SetFormat = IfSetFormat;
     itf.SetRunning = IfSetRunning;
     itf.Write = IfWrite;
+    itf.SetVolume = IfSetVolume;
+    itf.GetVolume = IfGetVolume;
     WDF_QUERY_INTERFACE_CONFIG_INIT(&cfg, (PINTERFACE)&itf, &GUID_LDACA2DP_AUDIO_IF, NULL);
     status = WdfDeviceAddQueryInterface(child, &cfg);
     if (NT_SUCCESS(status))

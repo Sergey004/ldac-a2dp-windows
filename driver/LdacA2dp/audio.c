@@ -108,11 +108,122 @@ VOID AudioFillStatus(_In_ PDEVICE_CONTEXT Ctx, _Inout_ LDACA2DP_STATUS *Out)
     Out->VolumeLevel = Ctx->VolumeLevel;
     Out->Muted = Ctx->Muted != 0;
     Out->AbsoluteVolume = PeerAbsoluteVolume(Ctx);
+    Out->Reserved3 = (UINT8)Ctx->VolumeSeq; /* changes when the headphones report a volume */
     {
         LONG err;
         Out->AvrcpState = PeerAvrcpState(Ctx, &err);
         Out->AvrcpLastError = err;
     }
+}
+
+/* ---- volume: Windows' endpoint volume <-> AVRCP absolute volume ----------------- */
+
+/* The volume element spans -63.5..0 dB in 0.5 dB steps. With a hardware
+ * volume element the audio engine no longer scales the PCM; the headphones do
+ * (AVRCP absolute volume), or the service when they have none.
+ *
+ * Windows maps its slider onto that range with an audio taper (roughly
+ * 34 dB per decade); AVRCP volume is linear in the slider position, as the
+ * inbox stack and phones do it. Measured on the stand with
+ * IAudioEndpointVolume::SetMasterVolumeLevelScalar (tools/stand/set-volume.ps1):
+ * slider percent -> dB x10. */
+static const struct { SHORT Percent, Db10; } g_Taper[] = {
+    { 0, -635 }, { 1, -560 }, { 2, -509 }, { 5, -416 }, { 10, -330 }, { 15, -276 }, { 20, -236 }, { 25, -204 },
+    { 30, -178 }, { 35, -155 }, { 40, -136 }, { 45, -119 }, { 50, -103 }, { 55, -89 }, { 60, -76 }, { 65, -64 },
+    { 70, -53 }, { 75, -43 }, { 80, -33 }, { 85, -24 }, { 90, -16 }, { 95, -8 }, { 100, 0 },
+};
+
+/* slider position in 1/1000 percent for a level in 1/65536 dB */
+static LONG TaperLevelToMilliPercent(_In_ LONG Level)
+{
+    LONG db1000 = (LONG)(((LONGLONG)Level * 1000) / 65536); /* dB x1000 */
+    ULONG i;
+
+    if (db1000 <= g_Taper[0].Db10 * 100)
+        return 0;
+    for (i = 1; i < RTL_NUMBER_OF(g_Taper); i++) {
+        LONG d0 = g_Taper[i - 1].Db10 * 100, d1 = g_Taper[i].Db10 * 100;
+        if (db1000 <= d1) {
+            LONG p0 = g_Taper[i - 1].Percent * 1000, p1 = g_Taper[i].Percent * 1000;
+            return p0 + (LONG)((LONGLONG)(db1000 - d0) * (p1 - p0) / (d1 - d0));
+        }
+    }
+    return 100000;
+}
+
+/* level in 1/65536 dB for a slider position in 1/1000 percent */
+static LONG TaperMilliPercentToLevel(_In_ LONG MilliPercent)
+{
+    ULONG i;
+
+    if (MilliPercent <= 0)
+        return LDACA2DP_VOLUME_MIN;
+    for (i = 1; i < RTL_NUMBER_OF(g_Taper); i++) {
+        LONG p0 = g_Taper[i - 1].Percent * 1000, p1 = g_Taper[i].Percent * 1000;
+        if (MilliPercent <= p1) {
+            LONG d0 = g_Taper[i - 1].Db10 * 100, d1 = g_Taper[i].Db10 * 100;
+            LONG db1000 = d0 + (LONG)((LONGLONG)(MilliPercent - p0) * (d1 - d0) / (p1 - p0));
+            return (LONG)((LONGLONG)db1000 * 65536 / 1000);
+        }
+    }
+    return 0;
+}
+
+UCHAR AudioLevelToAvrcp(_In_ LONG Level, _In_ ULONG Muted)
+{
+    LONG v;
+
+    if (Muted)
+        return 0;
+    v = (TaperLevelToMilliPercent(Level) * AVRCP_VOLUME_MAX + 50000) / 100000;
+    return (UCHAR)(v < 0 ? 0 : v > AVRCP_VOLUME_MAX ? AVRCP_VOLUME_MAX : v);
+}
+
+LONG AudioAvrcpToLevel(_In_ UCHAR Volume)
+{
+    LONG level = TaperMilliPercentToLevel(((LONG)(Volume & AVRCP_VOLUME_MAX) * 100000 + AVRCP_VOLUME_MAX / 2) /
+                                          AVRCP_VOLUME_MAX);
+
+    return level > 0 ? 0 : level; /* not snapped to 0.5 dB: near 0 dB a step is ~3 % of the slider */
+}
+
+
+/* The headphones changed their volume (AVRCP): remember it; the service moves Windows' slider. */
+VOID AudioEvtVolumeWorkItem(_In_ WDFWORKITEM WorkItem)
+{
+    PDEVICE_CONTEXT ctx = GetDeviceContext(WdfWorkItemGetParentObject(WorkItem));
+    LONG v = InterlockedExchange(&ctx->RemoteVolume, -1);
+
+    if (v < 0)
+        return;
+    InterlockedExchange(&ctx->LastAvrcpVolume, v);
+    ctx->VolumeLevel = AudioAvrcpToLevel((UCHAR)v);
+    InterlockedIncrement(&ctx->VolumeSeq);
+}
+
+/* Windows moved the endpoint volume: tell the headphones, unless they are already there. */
+VOID IfSetVolume(PVOID Context, LONG Level, ULONG Muted)
+{
+    PDEVICE_CONTEXT ctx = (PDEVICE_CONTEXT)Context;
+    LONG avrcp, last;
+
+    Level = Level < LDACA2DP_VOLUME_MIN ? LDACA2DP_VOLUME_MIN : Level > 0 ? 0 : Level;
+    ctx->VolumeLevel = Level;
+    ctx->Muted = Muted != 0;
+    avrcp = AudioLevelToAvrcp(Level, ctx->Muted);
+    last = ctx->LastAvrcpVolume;
+    if (last >= 0 && avrcp >= last - 1 && avrcp <= last + 1 && (avrcp != 0) == (last != 0))
+        return; /* an echo of what the headphones reported (Windows rounds the level) */
+    InterlockedExchange(&ctx->LastAvrcpVolume, avrcp);
+    PeerSendVolume(ctx, (UCHAR)avrcp);
+}
+
+VOID IfGetVolume(PVOID Context, LONG *Level, ULONG *Muted)
+{
+    PDEVICE_CONTEXT ctx = (PDEVICE_CONTEXT)Context;
+
+    *Level = ctx->VolumeLevel;
+    *Muted = ctx->Muted;
 }
 
 NTSTATUS AudioCreate(_In_ PDEVICE_CONTEXT Ctx)
@@ -134,7 +245,23 @@ NTSTATUS AudioCreate(_In_ PDEVICE_CONTEXT Ctx)
         return status;
     WDF_IO_QUEUE_CONFIG_INIT(&queueConfig, WdfIoQueueDispatchManual);
     queueConfig.PowerManaged = WdfFalse;
-    return WdfIoQueueCreate(Ctx->Device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, &Ctx->PcmReadQueue);
+    status = WdfIoQueueCreate(Ctx->Device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, &Ctx->PcmReadQueue);
+    if (!NT_SUCCESS(status))
+        return status;
+    {
+        WDF_WORKITEM_CONFIG workConfig;
+
+        WDF_WORKITEM_CONFIG_INIT(&workConfig, AudioEvtVolumeWorkItem);
+        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+        attributes.ParentObject = Ctx->Device;
+        status = WdfWorkItemCreate(&workConfig, &attributes, &Ctx->VolumeWorkItem);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
+    Ctx->RemoteVolume = -1;
+    Ctx->LastAvrcpVolume = -1;
+    Ctx->VolumeLevel = AudioAvrcpToLevel(100); /* until the headphones report theirs */
+    return STATUS_SUCCESS;
 }
 
 VOID AudioNameFromBluetooth(_In_ PDEVICE_CONTEXT Ctx)

@@ -107,6 +107,8 @@ typedef struct _DEVICE_CONTEXT {
     ULONG Muted;
     volatile LONG RemoteVolume; /* from the headphones (AVRCP 0..127), -1 none: applied by VolumeWorkItem */
     WDFWORKITEM VolumeWorkItem;
+    volatile LONG VolumeSeq;       /* +1 for every volume the headphones reported */
+    volatile LONG LastAvrcpVolume; /* last AVRCP value on the air (either way), -1 none */
 
     /* AVRCP role (avrcp_glue.c), under Lock */
     avrcp Avrcp;
