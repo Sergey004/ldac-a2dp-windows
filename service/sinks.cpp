@@ -10,6 +10,10 @@
 #include <cmath>
 #include <deque>
 #include <thread>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <propsys.h>
+#include <wrl/client.h>
 
 extern "C" {
 #include "avdtp_source.h"
@@ -19,6 +23,46 @@ extern "C" {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+using Microsoft::WRL::ComPtr;
+
+// The headphones turned their volume: set the slider of our render endpoint (the one whose
+// device enumerator is LDACA2DP). Windows passes the level back to the driver, which
+// recognises it as an echo and sends nothing.
+static void SyncWindowsVolume(double db, bool muted)
+{
+    static const PROPERTYKEY kEnumerator = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 24 };
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // S_FALSE/RPC_E_CHANGED_MODE: the thread already has COM
+    ComPtr<IMMDeviceEnumerator> en;
+    ComPtr<IMMDeviceCollection> all;
+    UINT count = 0;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) ||
+        FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &all)) || FAILED(all->GetCount(&count)))
+        return;
+    for (UINT i = 0; i < count; i++) {
+        ComPtr<IMMDevice> dev;
+        ComPtr<IPropertyStore> props;
+        PROPVARIANT pv;
+        PropVariantInit(&pv);
+        if (FAILED(all->Item(i, &dev)) || FAILED(dev->OpenPropertyStore(STGM_READ, &props)) ||
+            FAILED(props->GetValue(kEnumerator, &pv)))
+            continue;
+        bool ours = pv.vt == VT_LPWSTR && pv.pwszVal && _wcsicmp(pv.pwszVal, L"LDACA2DP") == 0;
+        PropVariantClear(&pv);
+        if (!ours)
+            continue;
+        ComPtr<IAudioEndpointVolume> vol;
+        if (SUCCEEDED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void **)vol.GetAddressOf()))) {
+            float lo = -63.5f, hi = 0.0f, step = 0.0f;
+            vol->GetVolumeRange(&lo, &hi, &step);
+            float level = (float)(db < lo ? lo : db > hi ? hi : db);
+            vol->SetMasterVolumeLevel(level, nullptr);
+            vol->SetMute(muted ? TRUE : FALSE, nullptr);
+            printf("volume: headphones set %.1f dB%s, Windows slider follows\n", level, muted ? " muted" : "");
+            fflush(stdout);
+        }
+        return;
+    }
+}
 
 // ---- LdacA2dp driver ----------------------------------------------------------
 
@@ -372,6 +416,10 @@ public:
                         : st.Muted ? 0.0f
                                    : (float)std::pow(10.0, st.VolumeLevel / 65536.0 / 20.0);
                 targetGain_ = g;
+                if (haveVolSeq_ && st.Reserved3 != volSeq_)
+                    SyncWindowsVolume(st.VolumeLevel / 65536.0, st.Muted != 0);
+                volSeq_ = st.Reserved3;
+                haveVolSeq_ = true;
                 int abs = st.AbsoluteVolume ? 1 : 0;
                 if (abs != absVolume_) {
                     absVolume_ = abs;
@@ -493,6 +541,8 @@ private:
     Clock::time_point nextOpenPoll_{};
     float gain_ = 1.0f, targetGain_ = 1.0f;
     int absVolume_ = -1;
+    uint8_t volSeq_ = 0;
+    bool haveVolSeq_ = false;
 };
 
 // ---- simulated link (no driver, no radio) ------------------------------------
