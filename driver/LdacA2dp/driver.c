@@ -73,6 +73,13 @@ NTSTATUS LdacA2dpEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT Dev
     pnp.EvtDeviceSelfManagedIoCleanup = LdacA2dpEvtSelfManagedIoCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
+    if (role == RoleA2dp) {
+        WDF_CHILD_LIST_CONFIG childList;
+
+        WDF_CHILD_LIST_CONFIG_INIT(&childList, sizeof(LDAC_CHILD_ID), ChildEvtCreateDevice);
+        WdfFdoInitSetDefaultChildListConfig(DeviceInit, &childList, WDF_NO_OBJECT_ATTRIBUTES);
+    }
+
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, REQUEST_CONTEXT);
     WdfDeviceInitSetRequestAttributes(DeviceInit, &attributes);
 
@@ -191,7 +198,7 @@ NTSTATUS LdacA2dpEvtSelfManagedIoInit(_In_ WDFDEVICE Device)
         WdfSpinLockRelease(ctx->Lock);
     }
     PeerAttach(ctx);
-    status = ChildCreate(ctx);
+    status = ChildStart(ctx);
     if (!NT_SUCCESS(status))
         ctx->LastError = status; /* transport still works without audio */
     return STATUS_SUCCESS;
@@ -207,6 +214,7 @@ VOID LdacA2dpEvtSelfManagedIoCleanup(_In_ WDFDEVICE Device)
         AvrcpStop(ctx);
     else
         PeerDetach(ctx);
+    ChildStop(ctx);
     WdfTimerStop(ctx->SignalTimer, TRUE);
     L2capUnregisterServer(ctx); /* no new incoming channels from here on */
     L2capCloseChannelSync(&ctx->Media);

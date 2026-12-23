@@ -198,6 +198,7 @@ VOID AudioEvtVolumeWorkItem(_In_ WDFWORKITEM WorkItem)
         return;
     InterlockedExchange(&ctx->LastAvrcpVolume, v);
     ctx->VolumeLevel = AudioAvrcpToLevel((UCHAR)v);
+    InterlockedExchange64(&ctx->VolumeQuietUntil, (LONGLONG)KeQueryInterruptTime() + 3 * 10000000LL);
     InterlockedIncrement(&ctx->VolumeSeq);
 }
 
@@ -207,6 +208,10 @@ VOID IfSetVolume(PVOID Context, LONG Level, ULONG Muted)
     PDEVICE_CONTEXT ctx = (PDEVICE_CONTEXT)Context;
     LONG avrcp, last;
 
+    if ((LONGLONG)KeQueryInterruptTime() < ctx->VolumeQuietUntil) {
+        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "LdacA2dp: volume FROM Windows ignored (level %ld): connecting or the headphones just reported\n", Level);
+        return;
+    }
     Level = Level < LDACA2DP_VOLUME_MIN ? LDACA2DP_VOLUME_MIN : Level > 0 ? 0 : Level;
     ctx->VolumeLevel = Level;
     ctx->Muted = Muted != 0;

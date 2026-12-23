@@ -107,6 +107,10 @@ typedef struct _DEVICE_CONTEXT {
     ULONG Muted;
     volatile LONG RemoteVolume; /* from the headphones (AVRCP 0..127), -1 none: applied by VolumeWorkItem */
     WDFWORKITEM VolumeWorkItem;
+    WDFTIMER PresenceTimer;  /* is the audio endpoint (child) needed right now? */
+    BOOLEAN ChildPresent;
+    ULONG AbsentSamples;
+    volatile LONGLONG VolumeQuietUntil; /* interrupt time (100 ns): Windows may not write the volume before it */
     volatile LONG VolumeSeq;       /* +1 for every volume the headphones reported */
     volatile LONG LastAvrcpVolume; /* last AVRCP value on the air (either way), -1 none */
 
@@ -186,7 +190,14 @@ VOID AvrcpOnChannelClosed(_In_ PL2CAP_CHANNEL Channel);
 VOID AvrcpOnTimer(_In_ PDEVICE_CONTEXT Ctx);
 
 /* child.c */
-NTSTATUS ChildCreate(_In_ PDEVICE_CONTEXT Ctx);
+typedef struct _LDAC_CHILD_ID {
+    WDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER Header;
+    ULONG Index;
+} LDAC_CHILD_ID;
+
+EVT_WDF_CHILD_LIST_CREATE_DEVICE ChildEvtCreateDevice;
+NTSTATUS ChildStart(_In_ PDEVICE_CONTEXT Ctx);
+VOID ChildStop(_In_ PDEVICE_CONTEXT Ctx);
 
 /* audio.c */
 #define LDACA2DP_PCM_RING_SIZE (256 * 1024) /* ~330 ms at 96 kHz / 32-bit stereo */

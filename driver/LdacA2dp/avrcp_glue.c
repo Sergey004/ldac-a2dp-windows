@@ -123,6 +123,8 @@ VOID PeerA2dpConnected(_In_ PDEVICE_CONTEXT A2dp)
     KIRQL irql;
     PEER *p;
 
+    InterlockedExchange64(&A2dp->VolumeQuietUntil, (LONGLONG)KeQueryInterruptTime() + 8 * 10000000LL);
+
     /* AVRCP follows A2DP (the headphones may also open AVCTP themselves; the
      * open then fails with "busy" and their channel is accepted instead). */
     KeAcquireSpinLock(&g_PeerLock, &irql);
